@@ -1,5 +1,9 @@
 using System.ComponentModel;
+using System.Collections.Generic;
+using System.Linq;
+using Emby.Web.GenericEdit.Common;
 using Emby.Web.GenericEdit;
+using MediaBrowser.Model.Attributes;
 
 namespace EmbyImageLanguageFallback
 {
@@ -21,12 +25,16 @@ namespace EmbyImageLanguageFallback
         public bool Enabled { get; set; } = true;
 
         [DisplayName("主选语言")]
-        [Description("主图片语言，例如 zh-CN、ja、en。")]
-        public string PrimaryLanguage { get; set; } = "zh-CN";
+        [Description("可多选。命中任一主选语言时，将保持原语言标签返回给 Emby。")]
+        [EditMultilSelect]
+        [SelectItemsSource(nameof(LanguageOptions))]
+        public string PrimaryLanguages { get; set; } = "zh-CN";
 
         [DisplayName("候选语言")]
-        [Description("当主语言图片缺失时用于补位的备选语言，例如 ja、en。")]
-        public string FallbackLanguage { get; set; } = "ja";
+        [Description("可多选。命中任一候选语言时，将在返回给 Emby 前统一改写为英文标签。")]
+        [EditMultilSelect]
+        [SelectItemsSource(nameof(LanguageOptions))]
+        public string FallbackLanguages { get; set; } = "ja";
 
         [DisplayName("允许无语言图片")]
         [Description("若开启，则会额外保留未标记语言的图片作为最后补位。")]
@@ -36,17 +44,11 @@ namespace EmbyImageLanguageFallback
         [Description("开启后，最终入选的候选语言图片会在返回给 Emby 前改写为英语标签，以提高被 Emby 自动采纳的概率。")]
         public bool RewriteSelectedFallbackImagesAsEnglish { get; set; } = true;
 
-        [DisplayName("启用 TheMovieDb")]
-        [Description("允许从 TheMovieDb 获取图片候选。")]
-        public bool EnableTheMovieDb { get; set; } = true;
-
-        [DisplayName("启用 FanArt")]
-        [Description("允许从 FanArt 获取图片候选。")]
-        public bool EnableFanArt { get; set; } = true;
-
-        [DisplayName("启用 TheTVDB")]
-        [Description("允许从 TheTVDB 获取图片候选。")]
-        public bool EnableTheTVDB { get; set; } = true;
+        [DisplayName("启用的图片提供者")]
+        [Description("可多选。仅从选中的远程图片提供者获取候选。")]
+        [EditMultilSelect]
+        [SelectItemsSource(nameof(ProviderOptions))]
+        public string EnabledProviders { get; set; } = "TheMovieDb,FanArt,TheTVDB";
 
         [DisplayName("启用 ProviderManager 兜底")]
         [Description("当无法直接调用上游 provider 时，允许退回旧的 ProviderManager 查询路径。排错时可关闭。")]
@@ -55,5 +57,56 @@ namespace EmbyImageLanguageFallback
         [DisplayName("日志等级")]
         [Description("控制插件输出日志的详细程度。")]
         public PluginLogLevel LogLevel { get; set; } = PluginLogLevel.Info;
+
+        [Browsable(false)]
+        public IEnumerable<EditorSelectOption> LanguageOptions => new[]
+        {
+            new EditorSelectOption("zh-CN", "简体中文"),
+            new EditorSelectOption("zh-SG", "简体中文（新加坡）"),
+            new EditorSelectOption("zho", "中文（通用 / zho）"),
+            new EditorSelectOption("zh-TW", "繁體中文（台灣）"),
+            new EditorSelectOption("zh-HK", "繁體中文（香港）"),
+            new EditorSelectOption("zhtw", "繁體中文（zhtw）"),
+            new EditorSelectOption("ja", "日语"),
+            new EditorSelectOption("en", "英语"),
+            new EditorSelectOption("ko", "韩语"),
+            new EditorSelectOption("de", "德语"),
+            new EditorSelectOption("fr", "法语"),
+            new EditorSelectOption("es", "西班牙语")
+        };
+
+        [Browsable(false)]
+        public IEnumerable<EditorSelectOption> ProviderOptions => new[]
+        {
+            new EditorSelectOption("TheMovieDb", "TheMovieDb"),
+            new EditorSelectOption("FanArt", "FanArt"),
+            new EditorSelectOption("TheTVDB", "TheTVDB")
+        };
+
+        public string[] GetPrimaryLanguages()
+        {
+            return SplitMultiValue(PrimaryLanguages);
+        }
+
+        public string[] GetFallbackLanguages()
+        {
+            return SplitMultiValue(FallbackLanguages);
+        }
+
+        public string[] GetEnabledProviders()
+        {
+            return SplitMultiValue(EnabledProviders);
+        }
+
+        private string[] SplitMultiValue(string value)
+        {
+            return string.IsNullOrWhiteSpace(value)
+                ? new string[0]
+                : value.Split(',')
+                    .Select(i => i.Trim())
+                    .Where(i => !string.IsNullOrWhiteSpace(i))
+                    .Distinct(System.StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+        }
     }
 }
