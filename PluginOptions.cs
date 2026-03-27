@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel;
 using System.Collections.Generic;
 using System.Linq;
@@ -16,6 +17,19 @@ namespace EmbyImageLanguageFallback
 
     public class PluginOptions : EditableOptionsBase
     {
+        private static readonly IReadOnlyList<LanguageOptionGroup> LanguageGroups = new[]
+        {
+            new LanguageOptionGroup("zh-Hans", "简体中文", "zh", "zh-CN", "zh_CN", "zh-SG", "zh_SG", "zho", "chi", "chinese"),
+            new LanguageOptionGroup("zh-Hant-TW", "繁體中文（台灣）", "zh-TW", "zh_TW", "zhTW", "zhtw", "zh-Hant", "zh-Hant-TW", "zh_Hant_TW", "traditional chinese"),
+            new LanguageOptionGroup("zh-Hant-HK", "繁體中文（香港）", "zh-HK", "zh_HK", "zh-Hant-HK", "zh_Hant_HK"),
+            new LanguageOptionGroup("ja", "日语", "ja", "ja-JP", "ja_JP", "jpn", "japanese"),
+            new LanguageOptionGroup("en", "英语", "en", "en-US", "en_US", "eng", "english"),
+            new LanguageOptionGroup("ko", "韩语", "ko", "ko-KR", "ko_KR", "kor", "korean"),
+            new LanguageOptionGroup("de", "德语", "de", "de-DE", "de_DE", "deu", "ger", "german"),
+            new LanguageOptionGroup("fr", "法语", "fr", "fr-FR", "fr_FR", "fra", "fre", "french"),
+            new LanguageOptionGroup("es", "西班牙语", "es", "es-ES", "es_ES", "spa", "spanish")
+        };
+
         public override string EditorTitle => "Image Language Fallback";
 
         public override string EditorDescription => "配置图片主选语言、候选语言、提供者过滤、日志等级与回退策略。";
@@ -59,21 +73,8 @@ namespace EmbyImageLanguageFallback
         public PluginLogLevel LogLevel { get; set; } = PluginLogLevel.Info;
 
         [Browsable(false)]
-        public IEnumerable<EditorSelectOption> LanguageOptions => new[]
-        {
-            new EditorSelectOption("zh-CN", "简体中文"),
-            new EditorSelectOption("zh-SG", "简体中文（新加坡）"),
-            new EditorSelectOption("zho", "中文（通用 / zho）"),
-            new EditorSelectOption("zh-TW", "繁體中文（台灣）"),
-            new EditorSelectOption("zh-HK", "繁體中文（香港）"),
-            new EditorSelectOption("zhtw", "繁體中文（zhtw）"),
-            new EditorSelectOption("ja", "日语"),
-            new EditorSelectOption("en", "英语"),
-            new EditorSelectOption("ko", "韩语"),
-            new EditorSelectOption("de", "德语"),
-            new EditorSelectOption("fr", "法语"),
-            new EditorSelectOption("es", "西班牙语")
-        };
+        public IEnumerable<EditorSelectOption> LanguageOptions => LanguageGroups
+            .Select(group => new EditorSelectOption(group.CanonicalValue, group.DisplayName));
 
         [Browsable(false)]
         public IEnumerable<EditorSelectOption> ProviderOptions => new[]
@@ -105,8 +106,66 @@ namespace EmbyImageLanguageFallback
                 : value.Split(',')
                     .Select(i => i.Trim())
                     .Where(i => !string.IsNullOrWhiteSpace(i))
+                    .Select(NormalizeLanguageGroup)
                     .Distinct(System.StringComparer.OrdinalIgnoreCase)
                     .ToArray();
+        }
+
+        private string NormalizeLanguageGroup(string value)
+        {
+            var canonicalValue = GetCanonicalLanguageValue(value);
+            return string.IsNullOrWhiteSpace(canonicalValue) ? value?.Trim() : canonicalValue;
+        }
+
+        public static string GetCanonicalLanguageValue(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return null;
+            }
+
+            var trimmed = value.Trim();
+            var group = LanguageGroups.FirstOrDefault(i => i.Matches(trimmed));
+            return group?.CanonicalValue ?? trimmed;
+        }
+
+        public static IReadOnlyCollection<string> GetLanguageAliases(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return Array.Empty<string>();
+            }
+
+            var trimmed = value.Trim();
+            var group = LanguageGroups.FirstOrDefault(i => i.Matches(trimmed));
+            return group?.Aliases ?? new[] { trimmed };
+        }
+
+        private sealed class LanguageOptionGroup
+        {
+            public LanguageOptionGroup(string canonicalValue, string displayName, params string[] aliases)
+            {
+                CanonicalValue = canonicalValue;
+                DisplayName = displayName;
+                Aliases = new[] { canonicalValue }
+                    .Concat(aliases ?? Array.Empty<string>())
+                    .Where(i => !string.IsNullOrWhiteSpace(i))
+                    .Select(i => i.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            }
+
+            public string CanonicalValue { get; }
+
+            public string DisplayName { get; }
+
+            public IReadOnlyCollection<string> Aliases { get; }
+
+            public bool Matches(string value)
+            {
+                return !string.IsNullOrWhiteSpace(value)
+                    && Aliases.Any(i => string.Equals(i, value.Trim(), StringComparison.OrdinalIgnoreCase));
+            }
         }
     }
 }

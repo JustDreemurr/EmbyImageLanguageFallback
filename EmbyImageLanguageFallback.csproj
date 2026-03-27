@@ -8,9 +8,4 @@
     <PackageReference Include="MediaBrowser.Server.Core" Version="4.9.1.90" />
     <PackageReference Include="System.Memory" Version="4.6.3" />
   </ItemGroup>
-
-  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
-    <Exec Command="copy $(TargetPath) %AppData%\Emby-Server\programdata\plugins\" />
-  </Target>
-
 </Project>

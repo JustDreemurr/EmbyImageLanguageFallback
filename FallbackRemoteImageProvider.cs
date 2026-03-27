@@ -269,7 +269,7 @@ namespace EmbyImageLanguageFallback
                 return false;
             }
 
-            foreach (var candidate in GetLanguageCandidates(normalizedLanguage))
+            foreach (var candidate in ExpandLanguageCandidates(normalizedLanguage))
             {
                 if (LanguageValueMatches(imageLanguage, candidate) || DisplayLanguageMatches(displayLanguage, candidate))
                 {
@@ -294,10 +294,15 @@ namespace EmbyImageLanguageFallback
 
         private string NormalizeLanguage(string language)
         {
-            return string.IsNullOrWhiteSpace(language) ? null : language.Trim();
+            if (string.IsNullOrWhiteSpace(language))
+            {
+                return null;
+            }
+
+            return PluginOptions.GetCanonicalLanguageValue(language.Trim()) ?? language.Trim();
         }
 
-        private IEnumerable<string> GetLanguageCandidates(string language)
+        private IEnumerable<string> ExpandLanguageCandidates(string language)
         {
             var normalizedLanguage = NormalizeLanguage(language);
 
@@ -311,62 +316,39 @@ namespace EmbyImageLanguageFallback
                 normalizedLanguage
             };
 
-            switch (normalizedLanguage.ToLowerInvariant())
+            foreach (var alias in PluginOptions.GetLanguageAliases(normalizedLanguage))
             {
-                case "ja":
-                case "ja-jp":
-                case "jpn":
-                case "japanese":
-                    candidates.Add("ja");
-                    candidates.Add("ja-jp");
-                    candidates.Add("ja_jp");
-                    candidates.Add("jpn");
-                    candidates.Add("japanese");
-                    break;
-                case "zh":
-                case "zh-cn":
-                case "zh_cn":
-                case "zh-sg":
-                case "zh_sg":
-                case "zho":
-                case "chi":
-                case "chinese":
-                    candidates.Add("zh");
-                    candidates.Add("zh-cn");
-                    candidates.Add("zh_cn");
-                    candidates.Add("zh-sg");
-                    candidates.Add("zh_sg");
-                    candidates.Add("zho");
-                    candidates.Add("chi");
-                    candidates.Add("chinese");
-                    break;
-                case "zh-tw":
-                case "zh_tw":
-                case "zh-hk":
-                case "zh_hk":
-                case "zhtw":
-                case "traditional chinese":
-                    candidates.Add("zh-tw");
-                    candidates.Add("zh_tw");
-                    candidates.Add("zh-hk");
-                    candidates.Add("zh_hk");
-                    candidates.Add("zhtw");
-                    candidates.Add("traditional chinese");
-                    break;
-                case "en":
-                case "en-us":
-                case "en_us":
-                case "eng":
-                case "english":
-                    candidates.Add("en");
-                    candidates.Add("en-us");
-                    candidates.Add("en_us");
-                    candidates.Add("eng");
-                    candidates.Add("english");
-                    break;
+                AddLanguageCandidateVariants(candidates, alias);
             }
 
             return candidates;
+        }
+
+        private void AddLanguageCandidateVariants(HashSet<string> candidates, string value)
+        {
+            if (candidates == null || string.IsNullOrWhiteSpace(value))
+            {
+                return;
+            }
+
+            var trimmed = value.Trim();
+            if (trimmed.Length == 0)
+            {
+                return;
+            }
+
+            candidates.Add(trimmed);
+
+            var hyphenated = trimmed.Replace('_', '-');
+            var underscored = trimmed.Replace('-', '_');
+            candidates.Add(hyphenated);
+            candidates.Add(underscored);
+
+            var parts = hyphenated.Split(new[] { '-' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length > 0)
+            {
+                candidates.Add(parts[0]);
+            }
         }
 
         private bool LanguageValueMatches(string actualLanguage, string expectedLanguage)
@@ -397,6 +379,7 @@ namespace EmbyImageLanguageFallback
                 case "japanese":
                     return displayLanguage.IndexOf("japanese", StringComparison.OrdinalIgnoreCase) >= 0
                         || displayLanguage.IndexOf("日本", StringComparison.OrdinalIgnoreCase) >= 0;
+                case "zh-hans":
                 case "zh":
                 case "zh-cn":
                 case "zh_cn":
@@ -411,18 +394,23 @@ namespace EmbyImageLanguageFallback
                         || displayLanguage.IndexOf("简体", StringComparison.OrdinalIgnoreCase) >= 0
                         || displayLanguage.IndexOf("簡體", StringComparison.OrdinalIgnoreCase) >= 0
                         || displayLanguage.IndexOf("新加坡", StringComparison.OrdinalIgnoreCase) >= 0;
+                case "zh-hant-tw":
                 case "zh-tw":
                 case "zh_tw":
-                case "zh-hk":
-                case "zh_hk":
                 case "zhtw":
                 case "traditional chinese":
                     return displayLanguage.IndexOf("traditional chinese", StringComparison.OrdinalIgnoreCase) >= 0
                         || displayLanguage.IndexOf("繁体", StringComparison.OrdinalIgnoreCase) >= 0
                         || displayLanguage.IndexOf("繁體", StringComparison.OrdinalIgnoreCase) >= 0
-                        || displayLanguage.IndexOf("香港", StringComparison.OrdinalIgnoreCase) >= 0
                         || displayLanguage.IndexOf("台灣", StringComparison.OrdinalIgnoreCase) >= 0
                         || displayLanguage.IndexOf("台湾", StringComparison.OrdinalIgnoreCase) >= 0;
+                case "zh-hant-hk":
+                case "zh-hk":
+                case "zh_hk":
+                    return displayLanguage.IndexOf("traditional chinese", StringComparison.OrdinalIgnoreCase) >= 0
+                        || displayLanguage.IndexOf("繁体", StringComparison.OrdinalIgnoreCase) >= 0
+                        || displayLanguage.IndexOf("繁體", StringComparison.OrdinalIgnoreCase) >= 0
+                        || displayLanguage.IndexOf("香港", StringComparison.OrdinalIgnoreCase) >= 0;
                 case "en":
                 case "en-us":
                 case "en_us":
@@ -817,13 +805,16 @@ namespace EmbyImageLanguageFallback
 
             if (string.Equals(normalizedLanguage, "zh-CN", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(normalizedLanguage, "zh-SG", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(normalizedLanguage, "zho", StringComparison.OrdinalIgnoreCase))
+                || string.Equals(normalizedLanguage, "zho", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedLanguage, "zh-Hans", StringComparison.OrdinalIgnoreCase))
             {
                 SetCultureDtoString(dto, "zho", "ThreeLetterISOLanguageName");
             }
             else if (string.Equals(normalizedLanguage, "zh-TW", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(normalizedLanguage, "zh-HK", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(normalizedLanguage, "zhtw", StringComparison.OrdinalIgnoreCase))
+                || string.Equals(normalizedLanguage, "zhtw", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedLanguage, "zh-Hant-TW", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedLanguage, "zh-Hant-HK", StringComparison.OrdinalIgnoreCase))
             {
                 SetCultureDtoString(dto, "zht", "ThreeLetterISOLanguageName");
             }
@@ -913,14 +904,17 @@ namespace EmbyImageLanguageFallback
                 case "ja":
                 case "jpn":
                     return "JP";
+                case "zh-hans":
                 case "zh":
                 case "zh-cn":
                 case "zh-sg":
                 case "zho":
                     return "CN";
+                case "zh-hant-tw":
                 case "zh-tw":
                 case "zhtw":
                     return "TW";
+                case "zh-hant-hk":
                 case "zh-hk":
                     return "HK";
                 case "en":
