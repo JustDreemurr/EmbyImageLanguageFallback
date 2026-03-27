@@ -107,15 +107,17 @@ namespace EmbyImageLanguageFallback
                 return Array.Empty<RemoteImageInfo>();
             }
 
-            var primaryLanguage = NormalizeLanguage(options.PrimaryLanguage);
-            var fallbackLanguage = NormalizeLanguage(options.FallbackLanguage);
+            var primaryLanguages = options.GetPrimaryLanguages().Select(NormalizeLanguage).Where(i => !string.IsNullOrWhiteSpace(i)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var fallbackLanguages = options.GetFallbackLanguages().Select(NormalizeLanguage).Where(i => !string.IsNullOrWhiteSpace(i)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var primaryLanguage = primaryLanguages.FirstOrDefault();
+            var fallbackLanguage = fallbackLanguages.FirstOrDefault();
             var enabledProviders = GetEnabledProviders(options);
             var providerPlans = GetProviderPlans(enabledProviders).ToList();
 
             WriteInfoLog("Fallback provider querying item '{0}'. Primary={1}, Fallback={2}, IncludeNeutral={3}, Providers={4}",
             item.Name,
-            primaryLanguage ?? "null",
-            fallbackLanguage ?? "null",
+            primaryLanguages.Count == 0 ? "<none>" : string.Join(",", primaryLanguages),
+            fallbackLanguages.Count == 0 ? "<none>" : string.Join(",", fallbackLanguages),
             options.IncludeLanguageNeutralImages,
             providerPlans.Count == 0 ? "<none>" : string.Join(" | ", providerPlans.Select(FormatProviderPlan)));
 
@@ -132,8 +134,8 @@ namespace EmbyImageLanguageFallback
                     item,
                     effectiveLibraryOptions,
                     providerPlan,
-                    primaryLanguage,
-                    fallbackLanguage,
+                    primaryLanguages,
+                    fallbackLanguages,
                     cancellationToken).ConfigureAwait(false);
 
                 allImages.AddRange(providerImages);
@@ -154,25 +156,25 @@ namespace EmbyImageLanguageFallback
                 WriteInfoLog("Fallback provider image-type summary. Item='{0}', Type={1}, Summary={2}",
                 item.Name,
                 imageType,
-                BuildLanguageSummary(typeImages, primaryLanguage, fallbackLanguage));
+                    BuildLanguageSummary(typeImages, primaryLanguages, fallbackLanguages));
 
-                var typeSelection = BuildFallbackSelection(typeImages, primaryLanguage, fallbackLanguage, options.IncludeLanguageNeutralImages);
+                var typeSelection = BuildFallbackSelection(typeImages, primaryLanguages, fallbackLanguages, options.IncludeLanguageNeutralImages);
 
                 WriteInfoLog("Fallback provider selected {0} images for item '{1}' type {2}. SelectionSummary={3}",
                 typeSelection.Count,
                 item.Name,
                 imageType,
-                BuildLanguageSummary(typeSelection, primaryLanguage, fallbackLanguage));
+                    BuildLanguageSummary(typeSelection, primaryLanguages, fallbackLanguages));
 
                 var rewrittenSelection = options.RewriteSelectedFallbackImagesAsEnglish
-                    ? RewriteSelectedFallbackImages(typeSelection, fallbackLanguage)
+                    ? RewriteSelectedFallbackImages(typeSelection, fallbackLanguages)
                     : typeSelection;
 
                 WriteInfoLog("Fallback provider rewritten {0} images for item '{1}' type {2}. ReturnSummary={3}",
                 rewrittenSelection.Count,
                 item.Name,
                 imageType,
-                BuildLanguageSummary(rewrittenSelection, primaryLanguage, fallbackLanguage));
+                    BuildLanguageSummary(rewrittenSelection, primaryLanguages, fallbackLanguages));
 
                 result.AddRange(rewrittenSelection);
             }
@@ -200,19 +202,24 @@ namespace EmbyImageLanguageFallback
 
         private List<RemoteImageInfo> BuildFallbackSelection(
             List<RemoteImageInfo> images,
-            string primaryLanguage,
-            string fallbackLanguage,
+            IReadOnlyCollection<string> primaryLanguages,
+            IReadOnlyCollection<string> fallbackLanguages,
             bool includeNeutral)
         {
             // 最终只保留：主语言 -> 备选语言 -> 可选无语言，不再把其它语言兜底返回。
             var selected = new List<RemoteImageInfo>();
             var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            AddMatches(selected, seenUrls, images, primaryLanguage);
+            AddMatches(selected, seenUrls, images, primaryLanguages);
 
-            if (!string.Equals(primaryLanguage, fallbackLanguage, StringComparison.OrdinalIgnoreCase))
+            var effectiveFallbackLanguages = fallbackLanguages
+                ?.Where(i => primaryLanguages == null || !primaryLanguages.Contains(i, StringComparer.OrdinalIgnoreCase))
+                .ToList()
+                ?? new List<string>();
+
+            if (effectiveFallbackLanguages.Count > 0)
             {
-                AddMatches(selected, seenUrls, images, fallbackLanguage);
+                AddMatches(selected, seenUrls, images, effectiveFallbackLanguages);
             }
 
             if (includeNeutral)
@@ -229,14 +236,20 @@ namespace EmbyImageLanguageFallback
             return selected;
         }
 
-        private void AddMatches(List<RemoteImageInfo> selected, HashSet<string> seenUrls, IEnumerable<RemoteImageInfo> images, string language)
+        private void AddMatches(List<RemoteImageInfo> selected, HashSet<string> seenUrls, IEnumerable<RemoteImageInfo> images, IEnumerable<string> languages)
         {
-            if (string.IsNullOrWhiteSpace(language))
+            var materializedLanguages = languages
+                ?.Select(NormalizeLanguage)
+                .Where(i => !string.IsNullOrWhiteSpace(i))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (materializedLanguages == null || materializedLanguages.Count == 0)
             {
                 return;
             }
 
-            foreach (var image in images.Where(i => LanguageMatches(i, language)))
+            foreach (var image in images.Where(i => LanguageMatchesAny(i, materializedLanguages)))
             {
                 if (seenUrls.Add(image.Url ?? string.Empty))
                 {
@@ -256,7 +269,7 @@ namespace EmbyImageLanguageFallback
                 return false;
             }
 
-            foreach (var candidate in GetLanguageCandidates(normalizedLanguage))
+            foreach (var candidate in ExpandLanguageCandidates(normalizedLanguage))
             {
                 if (LanguageValueMatches(imageLanguage, candidate) || DisplayLanguageMatches(displayLanguage, candidate))
                 {
@@ -265,6 +278,11 @@ namespace EmbyImageLanguageFallback
             }
 
             return false;
+        }
+
+        private bool LanguageMatchesAny(RemoteImageInfo image, IEnumerable<string> languages)
+        {
+            return languages != null && languages.Any(language => LanguageMatches(image, language));
         }
 
         private bool IsLanguageNeutral(RemoteImageInfo image)
@@ -276,10 +294,15 @@ namespace EmbyImageLanguageFallback
 
         private string NormalizeLanguage(string language)
         {
-            return string.IsNullOrWhiteSpace(language) ? null : language.Trim();
+            if (string.IsNullOrWhiteSpace(language))
+            {
+                return null;
+            }
+
+            return PluginOptions.GetCanonicalLanguageValue(language.Trim()) ?? language.Trim();
         }
 
-        private IEnumerable<string> GetLanguageCandidates(string language)
+        private IEnumerable<string> ExpandLanguageCandidates(string language)
         {
             var normalizedLanguage = NormalizeLanguage(language);
 
@@ -293,45 +316,39 @@ namespace EmbyImageLanguageFallback
                 normalizedLanguage
             };
 
-            switch (normalizedLanguage.ToLowerInvariant())
+            foreach (var alias in PluginOptions.GetLanguageAliases(normalizedLanguage))
             {
-                case "ja":
-                case "ja-jp":
-                case "jpn":
-                case "japanese":
-                    candidates.Add("ja");
-                    candidates.Add("ja-jp");
-                    candidates.Add("ja_jp");
-                    candidates.Add("jpn");
-                    candidates.Add("japanese");
-                    break;
-                case "zh":
-                case "zh-cn":
-                case "zh_cn":
-                case "zho":
-                case "chi":
-                case "chinese":
-                    candidates.Add("zh");
-                    candidates.Add("zh-cn");
-                    candidates.Add("zh_cn");
-                    candidates.Add("zho");
-                    candidates.Add("chi");
-                    candidates.Add("chinese");
-                    break;
-                case "en":
-                case "en-us":
-                case "en_us":
-                case "eng":
-                case "english":
-                    candidates.Add("en");
-                    candidates.Add("en-us");
-                    candidates.Add("en_us");
-                    candidates.Add("eng");
-                    candidates.Add("english");
-                    break;
+                AddLanguageCandidateVariants(candidates, alias);
             }
 
             return candidates;
+        }
+
+        private void AddLanguageCandidateVariants(HashSet<string> candidates, string value)
+        {
+            if (candidates == null || string.IsNullOrWhiteSpace(value))
+            {
+                return;
+            }
+
+            var trimmed = value.Trim();
+            if (trimmed.Length == 0)
+            {
+                return;
+            }
+
+            candidates.Add(trimmed);
+
+            var hyphenated = trimmed.Replace('_', '-');
+            var underscored = trimmed.Replace('-', '_');
+            candidates.Add(hyphenated);
+            candidates.Add(underscored);
+
+            var parts = hyphenated.Split(new[] { '-' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length > 0)
+            {
+                candidates.Add(parts[0]);
+            }
         }
 
         private bool LanguageValueMatches(string actualLanguage, string expectedLanguage)
@@ -362,16 +379,38 @@ namespace EmbyImageLanguageFallback
                 case "japanese":
                     return displayLanguage.IndexOf("japanese", StringComparison.OrdinalIgnoreCase) >= 0
                         || displayLanguage.IndexOf("日本", StringComparison.OrdinalIgnoreCase) >= 0;
+                case "zh-hans":
                 case "zh":
                 case "zh-cn":
                 case "zh_cn":
+                case "zh-sg":
+                case "zh_sg":
                 case "zho":
                 case "chi":
                 case "chinese":
                     return displayLanguage.IndexOf("chinese", StringComparison.OrdinalIgnoreCase) >= 0
                         || displayLanguage.IndexOf("中文", StringComparison.OrdinalIgnoreCase) >= 0
                         || displayLanguage.IndexOf("汉语", StringComparison.OrdinalIgnoreCase) >= 0
-                        || displayLanguage.IndexOf("漢語", StringComparison.OrdinalIgnoreCase) >= 0;
+                        || displayLanguage.IndexOf("简体", StringComparison.OrdinalIgnoreCase) >= 0
+                        || displayLanguage.IndexOf("簡體", StringComparison.OrdinalIgnoreCase) >= 0
+                        || displayLanguage.IndexOf("新加坡", StringComparison.OrdinalIgnoreCase) >= 0;
+                case "zh-hant-tw":
+                case "zh-tw":
+                case "zh_tw":
+                case "zhtw":
+                case "traditional chinese":
+                    return displayLanguage.IndexOf("traditional chinese", StringComparison.OrdinalIgnoreCase) >= 0
+                        || displayLanguage.IndexOf("繁体", StringComparison.OrdinalIgnoreCase) >= 0
+                        || displayLanguage.IndexOf("繁體", StringComparison.OrdinalIgnoreCase) >= 0
+                        || displayLanguage.IndexOf("台灣", StringComparison.OrdinalIgnoreCase) >= 0
+                        || displayLanguage.IndexOf("台湾", StringComparison.OrdinalIgnoreCase) >= 0;
+                case "zh-hant-hk":
+                case "zh-hk":
+                case "zh_hk":
+                    return displayLanguage.IndexOf("traditional chinese", StringComparison.OrdinalIgnoreCase) >= 0
+                        || displayLanguage.IndexOf("繁体", StringComparison.OrdinalIgnoreCase) >= 0
+                        || displayLanguage.IndexOf("繁體", StringComparison.OrdinalIgnoreCase) >= 0
+                        || displayLanguage.IndexOf("香港", StringComparison.OrdinalIgnoreCase) >= 0;
                 case "en":
                 case "en-us":
                 case "en_us":
@@ -383,14 +422,21 @@ namespace EmbyImageLanguageFallback
             }
         }
 
-        private List<RemoteImageInfo> RewriteSelectedFallbackImages(IEnumerable<RemoteImageInfo> images, string fallbackLanguage)
+        private List<RemoteImageInfo> RewriteSelectedFallbackImages(IEnumerable<RemoteImageInfo> images, IEnumerable<string> fallbackLanguages)
         {
-            return images.Select(image => RewriteSelectedFallbackImage(image, fallbackLanguage)).ToList();
+            var materializedFallbackLanguages = fallbackLanguages
+                ?.Select(NormalizeLanguage)
+                .Where(i => !string.IsNullOrWhiteSpace(i))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList()
+                ?? new List<string>();
+
+            return images.Select(image => RewriteSelectedFallbackImage(image, materializedFallbackLanguages)).ToList();
         }
 
-        private RemoteImageInfo RewriteSelectedFallbackImage(RemoteImageInfo image, string fallbackLanguage)
+        private RemoteImageInfo RewriteSelectedFallbackImage(RemoteImageInfo image, IReadOnlyCollection<string> fallbackLanguages)
         {
-            if (image == null || !LanguageMatches(image, fallbackLanguage))
+            if (image == null || fallbackLanguages == null || fallbackLanguages.Count == 0 || !LanguageMatchesAny(image, fallbackLanguages))
             {
                 return image;
             }
@@ -426,24 +472,9 @@ namespace EmbyImageLanguageFallback
 
         private HashSet<string> GetEnabledProviders(PluginOptions options)
         {
-            var providers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            if (options?.EnableTheMovieDb == true)
-            {
-                providers.Add("TheMovieDb");
-            }
-
-            if (options?.EnableFanArt == true)
-            {
-                providers.Add("FanArt");
-            }
-
-            if (options?.EnableTheTVDB == true)
-            {
-                providers.Add("TheTVDB");
-            }
-
-            return providers;
+            return new HashSet<string>(
+                options?.GetEnabledProviders() ?? Array.Empty<string>(),
+                StringComparer.OrdinalIgnoreCase);
         }
 
         private HashSet<string> ParseEnabledProviders(string providers)
@@ -485,8 +516,8 @@ namespace EmbyImageLanguageFallback
             BaseItem item,
             LibraryOptions libraryOptions,
             ProviderQueryPlan providerPlan,
-            string primaryLanguage,
-            string fallbackLanguage,
+            IReadOnlyCollection<string> primaryLanguages,
+            IReadOnlyCollection<string> fallbackLanguages,
             CancellationToken cancellationToken)
         {
             // 优先直接调用已注册的上游 IRemoteImageProvider，避免 provider 内部再次重入 ProviderManager。
@@ -516,8 +547,8 @@ namespace EmbyImageLanguageFallback
                     item,
                     libraryOptions,
                     providerPlan,
-                    primaryLanguage,
-                    fallbackLanguage,
+                    primaryLanguages,
+                    fallbackLanguages,
                     cancellationToken).ConfigureAwait(false);
             }
 
@@ -531,7 +562,7 @@ namespace EmbyImageLanguageFallback
                         ? SafeGetSupportedImages(upstreamProvider, item)
                         : new List<ImageType>();
                     // 直接调用上游 provider 时没有 IncludeAllLanguages 开关，因此按多种语言上下文轮询并合并结果。
-                    var languageFetchPlans = BuildLanguageFetchPlans(item, libraryOptions, primaryLanguage, fallbackLanguage);
+                    var languageFetchPlans = BuildLanguageFetchPlans(item, libraryOptions, primaryLanguages, fallbackLanguages);
 
                     WriteInfoLog("Fallback provider invoking direct upstream provider {0} for item '{1}'. Supports={2}, SupportedTypes={3}, Requested={4}, Canonical={5}, LanguagePlans={6}",
                     providerDisplayName,
@@ -592,7 +623,7 @@ namespace EmbyImageLanguageFallback
                         providerPlan.RequestedName,
                         providerPlan.CanonicalName,
                         languageFetchPlan.Label,
-                        BuildLanguageSummary(materializedImages, primaryLanguage, fallbackLanguage));
+                            BuildLanguageSummary(materializedImages, primaryLanguages, fallbackLanguages));
 
                         AddUniqueImages(mergedImages, seenImageKeys, materializedImages);
                     }
@@ -602,7 +633,7 @@ namespace EmbyImageLanguageFallback
                     providerDisplayName,
                     providerPlan.RequestedName,
                     providerPlan.CanonicalName,
-                    BuildLanguageSummary(mergedImages, primaryLanguage, fallbackLanguage));
+                        BuildLanguageSummary(mergedImages, primaryLanguages, fallbackLanguages));
 
                     if (mergedImages.Count > 0)
                     {
@@ -627,15 +658,24 @@ namespace EmbyImageLanguageFallback
             return new List<RemoteImageInfo>();
         }
 
-        private List<LanguageFetchPlan> BuildLanguageFetchPlans(BaseItem item, LibraryOptions libraryOptions, string primaryLanguage, string fallbackLanguage)
+        private List<LanguageFetchPlan> BuildLanguageFetchPlans(BaseItem item, LibraryOptions libraryOptions, IEnumerable<string> primaryLanguages, IEnumerable<string> fallbackLanguages)
         {
             // 先尝试原始库上下文，再尝试主/备语言，最后尝试无语言上下文。
             var plans = new List<LanguageFetchPlan>();
             var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             AddLanguageFetchPlan(plans, seenKeys, "original", GetPreferredMetadataLanguage(item, libraryOptions), GetPreferredMetadataCountryCode(item, libraryOptions));
-            AddLanguageFetchPlan(plans, seenKeys, "primary", primaryLanguage, DeriveCountryCode(primaryLanguage));
-            AddLanguageFetchPlan(plans, seenKeys, "fallback", fallbackLanguage, DeriveCountryCode(fallbackLanguage));
+
+            foreach (var primaryLanguage in primaryLanguages ?? Enumerable.Empty<string>())
+            {
+                AddLanguageFetchPlan(plans, seenKeys, "primary:" + primaryLanguage, primaryLanguage, DeriveCountryCode(primaryLanguage));
+            }
+
+            foreach (var fallbackLanguage in fallbackLanguages ?? Enumerable.Empty<string>())
+            {
+                AddLanguageFetchPlan(plans, seenKeys, "fallback:" + fallbackLanguage, fallbackLanguage, DeriveCountryCode(fallbackLanguage));
+            }
+
             AddLanguageFetchPlan(plans, seenKeys, "neutral", null, null);
 
             return plans;
@@ -763,9 +803,20 @@ namespace EmbyImageLanguageFallback
                 SetCultureDtoString(dto, parts[0], "TwoLetterISOLanguageName");
             }
 
-            if (string.Equals(normalizedLanguage, "zh-CN", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(normalizedLanguage, "zh-CN", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedLanguage, "zh-SG", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedLanguage, "zho", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedLanguage, "zh-Hans", StringComparison.OrdinalIgnoreCase))
             {
                 SetCultureDtoString(dto, "zho", "ThreeLetterISOLanguageName");
+            }
+            else if (string.Equals(normalizedLanguage, "zh-TW", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedLanguage, "zh-HK", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedLanguage, "zhtw", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedLanguage, "zh-Hant-TW", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedLanguage, "zh-Hant-HK", StringComparison.OrdinalIgnoreCase))
+            {
+                SetCultureDtoString(dto, "zht", "ThreeLetterISOLanguageName");
             }
             else if (string.Equals(normalizedLanguage, "ja", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(normalizedLanguage, "ja-JP", StringComparison.OrdinalIgnoreCase))
@@ -853,9 +904,19 @@ namespace EmbyImageLanguageFallback
                 case "ja":
                 case "jpn":
                     return "JP";
+                case "zh-hans":
                 case "zh":
+                case "zh-cn":
+                case "zh-sg":
                 case "zho":
                     return "CN";
+                case "zh-hant-tw":
+                case "zh-tw":
+                case "zhtw":
+                    return "TW";
+                case "zh-hant-hk":
+                case "zh-hk":
+                    return "HK";
                 case "en":
                     return "US";
                 case "ko":
@@ -911,8 +972,8 @@ namespace EmbyImageLanguageFallback
             BaseItem item,
             LibraryOptions libraryOptions,
             ProviderQueryPlan providerPlan,
-            string primaryLanguage,
-            string fallbackLanguage,
+            IReadOnlyCollection<string> primaryLanguages,
+            IReadOnlyCollection<string> fallbackLanguages,
             CancellationToken cancellationToken)
         {
             // 兼容性兜底路径：仅在无法直接调用上游 provider 时使用。
@@ -953,7 +1014,7 @@ namespace EmbyImageLanguageFallback
                     providerName,
                     providerPlan.RequestedName,
                     providerPlan.CanonicalName,
-                    BuildLanguageSummary(materializedImages, primaryLanguage, fallbackLanguage));
+                        BuildLanguageSummary(materializedImages, primaryLanguages, fallbackLanguages));
 
                     if (materializedImages.Count > 0)
                     {
@@ -1429,11 +1490,13 @@ namespace EmbyImageLanguageFallback
                 string.Join(",", providerPlan.QueryNames));
         }
 
-        private string BuildLanguageSummary(IEnumerable<RemoteImageInfo> images, string primaryLanguage, string fallbackLanguage)
+        private string BuildLanguageSummary(IEnumerable<RemoteImageInfo> images, IEnumerable<string> primaryLanguages, IEnumerable<string> fallbackLanguages)
         {
             var materialized = images.ToList();
-            var primaryCount = materialized.Count(i => LanguageMatches(i, primaryLanguage));
-            var fallbackCount = materialized.Count(i => LanguageMatches(i, fallbackLanguage));
+            var materializedPrimaryLanguages = primaryLanguages?.Where(i => !string.IsNullOrWhiteSpace(i)).Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? new List<string>();
+            var materializedFallbackLanguages = fallbackLanguages?.Where(i => !string.IsNullOrWhiteSpace(i)).Distinct(StringComparer.OrdinalIgnoreCase).ToList() ?? new List<string>();
+            var primaryCount = materialized.Count(i => LanguageMatchesAny(i, materializedPrimaryLanguages));
+            var fallbackCount = materialized.Count(i => LanguageMatchesAny(i, materializedFallbackLanguages));
             var neutralCount = materialized.Count(IsLanguageNeutral);
 
             var providerGroups = materialized
@@ -1448,9 +1511,9 @@ namespace EmbyImageLanguageFallback
             return string.Format(
                 "total={0}; primary({1})={2}; fallback({3})={4}; neutral={5}; groups=[{6}]",
                 materialized.Count,
-                primaryLanguage ?? "<null>",
+                materializedPrimaryLanguages.Count == 0 ? "<null>" : string.Join(",", materializedPrimaryLanguages),
                 primaryCount,
-                fallbackLanguage ?? "<null>",
+                materializedFallbackLanguages.Count == 0 ? "<null>" : string.Join(",", materializedFallbackLanguages),
                 fallbackCount,
                 neutralCount,
                 string.Join(" | ", providerGroups));
