@@ -5,6 +5,8 @@ VisualStudioVersion = 18.3.11520.95 d18.3
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EmbyImageLanguageFallback", "EmbyImageLanguageFallback.csproj", "{B012E32B-0643-1CD5-1A8C-B23BF9340CAD}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EmbyImageLanguageFallback.Tests", "EmbyImageLanguageFallback.Tests\EmbyImageLanguageFallback.Tests.csproj", "{C7216891-843E-4A93-87A9-72627B183DA4}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -15,6 +17,10 @@ Global
 		{B012E32B-0643-1CD5-1A8C-B23BF9340CAD}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{B012E32B-0643-1CD5-1A8C-B23BF9340CAD}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{B012E32B-0643-1CD5-1A8C-B23BF9340CAD}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C7216891-843E-4A93-87A9-72627B183DA4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C7216891-843E-4A93-87A9-72627B183DA4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C7216891-843E-4A93-87A9-72627B183DA4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C7216891-843E-4A93-87A9-72627B183DA4}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
